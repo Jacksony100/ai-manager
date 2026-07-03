@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 Вопрос или обсуждение
+    url: https://github.com/Jacksony100/ai-manager/discussions
+    about: Для вопросов, идей и обсуждений — используйте Discussions.
+  - name: 📖 Документация (README)
+    url: https://github.com/Jacksony100/ai-manager#readme
+    about: Быстрый старт, настройка и список возможностей.

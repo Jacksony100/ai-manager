@@ -1,0 +1,34 @@
+name: 💡 Предложение фичи
+description: Предложить улучшение или новую возможность
+title: "[feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Проблема / контекст
+      description: Какую задачу или боль это решает?
+      placeholder: "Сейчас неудобно, потому что ..."
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+      description: Как это могло бы работать?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Альтернативы
+      description: Какие ещё варианты вы рассматривали?
+    validations:
+      required: false
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Готовы помочь?
+      options:
+        - label: Я готов(а) сделать PR
+          required: false

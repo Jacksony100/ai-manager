@@ -14,6 +14,12 @@
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Status](https://img.shields.io/badge/status-open%20beta-orange)
 
+[![CI](https://github.com/Jacksony100/ai-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/Jacksony100/ai-manager/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Jacksony100/ai-manager?include_prereleases&sort=semver)](https://github.com/Jacksony100/ai-manager/releases)
+[![GHCR](https://img.shields.io/badge/ghcr.io-ai--manager-2496ED?logo=docker&logoColor=white)](https://github.com/Jacksony100/ai-manager/pkgs/container/ai-manager)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](https://github.com/Jacksony100/ai-manager/blob/main/CONTRIBUTING.md)
+[![Stars](https://img.shields.io/github/stars/Jacksony100/ai-manager?style=social)](https://github.com/Jacksony100/ai-manager/stargazers)
+
 </div>
 
 > [!WARNING]
@@ -224,6 +230,17 @@ tests/          # Vitest
 ```
 
 ---
+
+## 🐳 Docker
+
+Готовый образ публикуется в **GitHub Container Registry** при каждом релизе:
+
+```bash
+docker pull ghcr.io/jacksony100/ai-manager:latest
+docker run --rm -p 3000:3000 --env-file .env ghcr.io/jacksony100/ai-manager:latest
+```
+
+Образу нужны доступные PostgreSQL и Redis (`DATABASE_URL` / `REDIS_URL`). Миграции применяются отдельно: `npx prisma migrate deploy`.
 
 ## 🗺️ Roadmap (open beta)
 
