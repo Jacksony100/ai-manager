@@ -1,0 +1,16 @@
+{
+  "name": "burst_barbershop",
+  "answerSpeedMode": "human_like",
+  "messages": [
+    { "at": 0, "text": "привет" },
+    { "at": 2000, "text": "нужен сайт" },
+    { "at": 5000, "text": "для барбершопа" },
+    { "at": 9000, "text": "чтобы заявки в тг падали" }
+  ],
+  "assertions": {
+    "maxAssistantMessagesBeforeQuietWindow": 0,
+    "mustRespond": true,
+    "mustNotBeInstant": true,
+    "mustHaveNextStep": true
+  }
+}

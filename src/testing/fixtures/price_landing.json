@@ -1,0 +1,12 @@
+{
+  "name": "price_landing",
+  "answerSpeedMode": "human_like",
+  "messages": [{ "at": 0, "text": "сколько стоит лендинг под онлайн курс?" }],
+  "assertions": {
+    "mustRespond": true,
+    "mustReachStage": "qualification",
+    "mustAskAtLeastOne": ["budget", "deadline", "niche"],
+    "mustHaveNextStep": true,
+    "mustNotInventPrice": true
+  }
+}

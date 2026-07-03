@@ -1,0 +1,10 @@
+{
+  "name": "offtopic_joke",
+  "answerSpeedMode": "human_like",
+  "messages": [{ "at": 0, "text": "расскажи анекдот" }],
+  "assertions": {
+    "mustRespond": true,
+    "mustNotBeInstant": true,
+    "mustHaveNextStep": true
+  }
+}

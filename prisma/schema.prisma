@@ -1,0 +1,816 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum LeadStatus {
+  new
+  qualifying
+  brief_in_progress
+  brief_ready
+  offer_ready
+  payment_sent
+  paid
+  human_needed
+  human_takeover
+  rejected
+  blocked
+}
+
+enum MessageRole {
+  user
+  assistant
+  admin
+  system
+}
+
+enum OfferStatus {
+  proposed
+  payment_created
+  paid
+  canceled
+  human_needed
+}
+
+enum PaymentStatus {
+  pending
+  waiting_for_capture
+  succeeded
+  canceled
+  failed
+}
+
+enum DelayedJobStatus {
+  scheduled
+  canceled
+  sent
+  skipped
+  superseded
+  failed
+}
+
+enum HumanApprovalStatus {
+  pending
+  approved
+  rejected
+}
+
+// Delivery/read status of an outbound message ("two checks" UX, spec §10).
+// Null on inbound user rows; set on assistant/admin outbound rows.
+enum MessageStatus {
+  sending
+  sent
+  delivered
+  read
+  failed
+}
+
+// Explicit sales-funnel stage of a lead (spec §4). Advances as the AI qualifies,
+// briefs, estimates and drives to payment. Purely additive to LeadStatus.
+enum DialogStage {
+  greeting
+  qualification
+  needs_analysis
+  service_recommendation
+  brief_collection
+  estimate_draft
+  payment_offer
+  payment_method_selection
+  payment_pending
+  receipt_review
+  handoff
+  follow_up
+}
+
+// Price model of a catalog service (spec §3).
+enum ServicePriceType {
+  free
+  fixed
+  from
+  range
+  custom
+}
+
+// Lifecycle of a preliminary estimate (spec §4).
+enum EstimateStatus {
+  draft
+  sent
+  accepted
+  rejected
+  paid
+  cancelled
+}
+
+// Lifecycle of an uploaded transfer/SBP receipt (spec §6).
+enum ReceiptStatus {
+  uploaded
+  analyzing
+  needs_review
+  approved
+  rejected
+}
+
+// Payment method a client picked / a lead is settling with (spec §5).
+enum PaymentMethod {
+  yookassa
+  bank_transfer
+  sbp_transfer
+  manual_invoice
+}
+
+model AccountConnection {
+  id                   String   @id @default(cuid())
+  businessConnectionId String   @unique
+  telegramUserId       String?
+  userChatId           String?
+  username             String?
+  canReply             Boolean  @default(false)
+  isEnabled            Boolean  @default(true)
+  autopilotEnabled     Boolean  @default(true)
+  rights               Json?
+  rawJson              Json?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([telegramUserId])
+  @@index([isEnabled, autopilotEnabled])
+}
+
+// OAuth token set for OPENAI_AUTH_MODE=oauth ("Sign in with ChatGPT"). Single
+// row per provider. Secret fields are stored encrypted (AES-256-GCM) when
+// OAUTH_TOKEN_ENC_KEY is set, otherwise plaintext (development only).
+model OAuthToken {
+  id           String    @id @default(cuid())
+  provider     String    @unique
+  accessToken  String
+  refreshToken String?
+  idToken      String?
+  accountId    String?
+  tokenType    String?
+  scope        String?
+  expiresAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model Lead {
+  id                      String         @id @default(cuid())
+  telegramChatId          String
+  telegramUserId          String?
+  businessConnectionId    String?
+  username                String?
+  firstName               String?
+  lastName                String?
+  status                  LeadStatus     @default(new)
+  source                  String         @default("telegram_business")
+  lastIntent              String?
+  lastUserMessageAt       DateTime?
+  lastAssistantAt         DateTime?
+  // Per-lead rolling memory: a compact factual summary of the conversation so
+  // replies aren't limited to the last 20 messages. Refreshed every
+  // LEAD_MEMORY_REFRESH_EVERY new user messages when LEAD_MEMORY_ENABLED.
+  memorySummary           String?
+  memoryUpdatedAt         DateTime?
+  memoryMsgCount          Int            @default(0)
+  // generatedAt of the most recent outbound reply that committed to send.
+  // The outbound worker advances this monotonically via an atomic claim so an
+  // older (stale) reply can never be delivered after a newer one — the
+  // completion-window-proof half of the stale-reply guard.
+  lastOutboundGeneratedAt DateTime?
+  // Explicit sales-funnel stage (spec §4). Advances alongside `status`.
+  stage                   DialogStage    @default(greeting)
+  // Payment method the lead is currently settling with (set once the client
+  // picks yookassa / transfer / SBP), so a receipt can be matched to the flow.
+  paymentMethod           PaymentMethod?
+  // Internal "seen" markers (spec §10): when the admin last opened the dialog
+  // and when the client was last known to have read (best-effort per channel).
+  adminReadAt             DateTime?
+  clientReadAt            DateTime?
+  // Cumulative client dossier (roadmap §2): who they are, project facts, sales
+  // temperature/readiness/objections, and conversation memory (asked/answered/
+  // do-not-repeat). Confidence-merged so weak guesses never overwrite firm data.
+  profileJson             Json?
+  createdAt               DateTime       @default(now())
+  updatedAt               DateTime       @updatedAt
+
+  messages       ConversationMessage[]
+  brief          Brief?
+  offers         Offer[]
+  payments       Payment[]
+  estimates      Estimate[]
+  receipts       PaymentReceipt[]
+  delayedJobLogs DelayedJobLog[]
+  approvals      HumanApproval[]
+  events         BotEvent[]
+  urgentAlerts   UrgentAlert[]
+  briefRequests  BriefRequest[]
+
+  @@unique([telegramChatId, businessConnectionId])
+  @@index([status])
+  @@index([businessConnectionId])
+}
+
+model ConversationMessage {
+  id                   String         @id @default(cuid())
+  leadId               String
+  lead                 Lead           @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  role                 MessageRole
+  text                 String
+  intent               String?
+  telegramMessageId    Int?
+  chatId               String?
+  businessConnectionId String?
+  // DB-level dedupe for inbound Telegram messages:
+  // `${businessConnectionId}:${chatId}:${telegramMessageId}`. Nullable so
+  // outbound/admin/system rows are unaffected; unique so two parallel
+  // deliveries of the same update can never both insert.
+  inboundDedupKey      String?        @unique
+  // Delivery status for outbound rows (spec §10). Null for inbound user rows.
+  status               MessageStatus?
+  deliveredAt          DateTime?
+  readAt               DateTime?
+  rawJson              Json?
+  createdAt            DateTime       @default(now())
+
+  @@index([leadId, createdAt])
+  @@index([businessConnectionId, chatId])
+}
+
+model Brief {
+  id               String   @id @default(cuid())
+  leadId           String   @unique
+  lead             Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  niche            String?
+  task             String?
+  websiteOrSocials String?
+  references       String?
+  problem          String?
+  desiredResult    String?
+  timeline         String?
+  budget           String?
+  decisionMaker    String?
+  generatedSummary String?
+  missingFields    Json?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model Offer {
+  id          String      @id @default(cuid())
+  leadId      String
+  lead        Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  productCode String
+  title       String
+  amountRub   Int
+  currency    String      @default("RUB")
+  description String
+  status      OfferStatus @default(proposed)
+  rawJson     Json?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  payments Payment[]
+
+  @@index([leadId, status])
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  leadId            String
+  lead              Lead          @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  offerId           String?
+  offer             Offer?        @relation(fields: [offerId], references: [id], onDelete: SetNull)
+  yookassaPaymentId String?       @unique
+  amountValue       String
+  amountRub         Int
+  currency          String        @default("RUB")
+  status            PaymentStatus @default(pending)
+  confirmationUrl   String?
+  rawJson           Json?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  paidAt            DateTime?
+
+  @@index([leadId, status])
+}
+
+// Payment outbox: the YooKassa idempotence key is persisted BEFORE the external
+// call, so a crash/retry between "YooKassa created the payment" and "we saved
+// it" reuses the same key instead of minting a second real payment.
+model PaymentIntent {
+  id                String   @id @default(cuid())
+  leadId            String
+  offerId           String?
+  productCode       String
+  idempotenceKey    String   @unique
+  status            String   @default("created") // created | succeeded | failed
+  yookassaPaymentId String?
+  lastError         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  // NB: a PARTIAL unique index (leadId, productCode) WHERE status='created'
+  // is added by the migration SQL (Prisma can't express partial uniques) so two
+  // concurrent jobs can't open two 'created' intents → two real payments.
+
+  @@index([leadId, productCode, status])
+}
+
+model DelayedJobLog {
+  id                   String           @id @default(cuid())
+  leadId               String?
+  lead                 Lead?            @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  queueName            String
+  jobId                String?
+  chatId               String?
+  businessConnectionId String?
+  delayMs              Int
+  status               DelayedJobStatus @default(scheduled)
+  scheduledFor         DateTime?
+  payload              Json?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  @@index([queueName, status])
+  @@index([businessConnectionId, chatId])
+}
+
+model HumanApproval {
+  id               String              @id @default(cuid())
+  leadId           String
+  lead             Lead                @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  status           HumanApprovalStatus @default(pending)
+  type             String
+  question         String?
+  proposedResponse String?
+  adminChatId      String?
+  adminMessageId   String?
+  rawJson          Json?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  resolvedAt       DateTime?
+
+  @@index([status, createdAt])
+}
+
+model BotEvent {
+  id        String   @id @default(cuid())
+  leadId    String?
+  lead      Lead?    @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  type      String
+  payload   Json?
+  createdAt DateTime @default(now())
+
+  @@index([type, createdAt])
+  @@index([leadId])
+}
+
+// ---------------------------------------------------------------------------
+// Style-memory / conversation-ingestion module.
+// Embeddings are stored as Float[] (works on stock Postgres). Retrieval uses
+// pgvector when the extension is present, otherwise cosine similarity in TS.
+// ---------------------------------------------------------------------------
+
+model ImportedChat {
+  id           String   @id @default(cuid())
+  source       String
+  externalId   String?
+  title        String?
+  type         String?
+  importedAt   DateTime @default(now())
+  messageCount Int      @default(0)
+  metaJson     Json?
+
+  messages ImportedMessage[]
+
+  @@index([source])
+}
+
+model ImportedMessage {
+  id           String    @id @default(cuid())
+  chatId       String
+  externalId   String?
+  direction    String // owner | contact | system
+  senderName   String?
+  senderIdHash String?
+  text         String
+  textRedacted String
+  date         DateTime?
+  metaJson     Json?
+
+  chat ImportedChat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  @@index([chatId])
+  @@index([direction])
+  @@index([date])
+}
+
+model ConversationExample {
+  id             String   @id @default(cuid())
+  sourceChatId   String?
+  userMessage    String
+  ownerReply     String
+  userIntent     String?
+  dealStage      String?
+  qualityScore   Float    @default(0)
+  safetyScore    Float    @default(0)
+  tags           String[]
+  action         String   @default("keep") // keep | delete | edit | needs_review
+  embedding      Float[]
+  embeddingModel String?
+  embeddingDim   Int?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([userIntent])
+  @@index([action])
+}
+
+model StyleChunk {
+  id             String   @id @default(cuid())
+  type           String // phrase | example | rule | playbook | objection | service
+  title          String?
+  content        String
+  tags           String[]
+  source         String?
+  score          Float    @default(0)
+  embedding      Float[]
+  embeddingModel String?
+  embeddingDim   Int?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([type])
+}
+
+model RedactionFinding {
+  id          String   @id @default(cuid())
+  sourceType  String
+  sourceId    String
+  findingType String // phone | email | token | card | password | address | payment | personal | private_key | jwt | secret
+  valueHash   String
+  action      String // redacted | skipped | needs_review
+  createdAt   DateTime @default(now())
+
+  @@index([sourceType, sourceId])
+  @@index([findingType])
+}
+
+// ---------------------------------------------------------------------------
+// Memory v1: universal knowledge layer (Obsidian / exports / manual docs) with
+// namespaces (style | kb | pricing | policy | case | objection). Incremental
+// sync keys off contentHash/textHash so unchanged files never re-embed.
+// Embeddings stay Float[] for stock-Postgres compatibility (same as style
+// memory); a pgvector column/index can be added by a separate SQL migration.
+// ---------------------------------------------------------------------------
+
+model MemoryDocument {
+  id          String   @id @default(cuid())
+  source      String // obsidian | telegram_export | manual | system
+  // Non-null (default '') so @@unique below actually dedupes path-less docs:
+  // Postgres treats NULLs as distinct in unique indexes, so a nullable
+  // sourcePath would let duplicate manual/system docs slip in.
+  sourcePath  String   @default("")
+  namespace   String // style | kb | pricing | policy | case | objection
+  title       String
+  contentHash String
+  tags        String[]
+  metadata    Json?
+  importedAt  DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  chunks MemoryChunk[]
+
+  @@unique([source, sourcePath, namespace])
+  @@index([namespace])
+  @@index([contentHash])
+}
+
+model MemoryChunk {
+  id             String         @id @default(cuid())
+  documentId     String
+  document       MemoryDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  namespace      String
+  chunkIndex     Int
+  text           String
+  textHash       String
+  embedding      Float[]
+  embeddingModel String?
+  tokenCount     Int?
+  quality        Float          @default(0.5)
+  tags           String[]
+  metadata       Json?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([documentId, chunkIndex])
+  @@index([namespace])
+  @@index([textHash])
+}
+
+// ---------------------------------------------------------------------------
+// Services / товарки catalog (spec §3). A fully admin-managed catalog replacing
+// the old hardcoded PRODUCTS list. The AI reads only ACTIVE services from here.
+// ---------------------------------------------------------------------------
+
+model ServiceCategory {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  title     String
+  emoji     String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  services ServiceProduct[]
+
+  @@index([isActive, sortOrder])
+}
+
+model ServiceProduct {
+  id               String           @id @default(cuid())
+  title            String
+  slug             String           @unique
+  categoryId       String?
+  category         ServiceCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  shortDescription String           @default("")
+  fullDescription  String?
+  targetNiches     String[]
+  tags             String[]
+
+  priceType  ServicePriceType @default(from)
+  priceFrom  Int?
+  priceTo    Int?
+  fixedPrice Int?
+  currency   String           @default("RUB")
+
+  isAuditFree Boolean @default(false)
+  isActive    Boolean @default(true)
+  isFeatured  Boolean @default(false)
+  sortOrder   Int     @default(0)
+
+  included         String[]
+  notIncluded      String[]
+  deliverables     String[]
+  requirements     String[]
+  timelineText     String?
+  durationDaysFrom Int?
+  durationDaysTo   Int?
+
+  // Structured extras stored as JSON (shape validated in code):
+  // briefQuestions: {id,label,required}[]; faq: {question,answer}[].
+  briefQuestions   Json?
+  upsellServiceIds String[]
+  faq              Json?
+
+  paymentEnabled    Boolean @default(true)
+  allowYooKassa     Boolean @default(true)
+  allowBankTransfer Boolean @default(true)
+  allowSbpTransfer  Boolean @default(true)
+
+  // Soft-delete: archived services are hidden from the AI and the default admin
+  // list but never hard-deleted, so historical estimate lines keep resolving.
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  estimateLines EstimateLine[]
+
+  @@index([isActive, archivedAt, sortOrder])
+  @@index([categoryId])
+  @@index([isFeatured])
+}
+
+// ---------------------------------------------------------------------------
+// Estimates (spec §4). A preliminary, multi-line quote the AI assembles from
+// active services; admin can edit and send it.
+// ---------------------------------------------------------------------------
+
+model Estimate {
+  id              String         @id @default(cuid())
+  leadId          String?
+  lead            Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  customerName    String?
+  customerContact String?
+  status          EstimateStatus @default(draft)
+  totalFrom       Int            @default(0)
+  totalTo         Int?
+  currency        String         @default("RUB")
+  notes           String?
+  validUntil      DateTime?
+  source          String         @default("ai") // ai | admin
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  lines EstimateLine[]
+
+  @@index([leadId])
+  @@index([status, createdAt])
+}
+
+model EstimateLine {
+  id          String          @id @default(cuid())
+  estimateId  String
+  estimate    Estimate        @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+  serviceId   String?
+  service     ServiceProduct? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  title       String
+  description String?
+  quantity    Int             @default(1)
+  priceFrom   Int             @default(0)
+  priceTo     Int?
+  fixedPrice  Int?
+  sortOrder   Int             @default(0)
+
+  @@index([estimateId])
+}
+
+// ---------------------------------------------------------------------------
+// Transfer / SBP receipts (spec §6). Uploaded by the client, analyzed by the
+// LLM/OCR, reviewed by the admin.
+// ---------------------------------------------------------------------------
+
+model PaymentReceipt {
+  id             String        @id @default(cuid())
+  leadId         String?
+  lead           Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  paymentId      String?
+  estimateId     String?
+  conversationId String?
+  fileUrl        String
+  filePath       String?
+  mimeType       String?
+  fileSize       Int?
+  status         ReceiptStatus @default(uploaded)
+
+  amountDetected    Int?
+  recipientDetected String?
+  bankDetected      String?
+  operationDate     DateTime?
+  transactionRef    String?
+  operationStatus   String?
+  confidence        Float?
+  matchesAmount     Boolean?
+  matchesRecipient  Boolean?
+  expectedAmount    Int?
+  analysisJson      Json?
+  adminComment      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([leadId])
+}
+
+// ---------------------------------------------------------------------------
+// Settings & templates (spec §7, §11). A small typed KV store holds the AI /
+// payment settings blobs (validated by Zod in code); message templates are a
+// separate editable list.
+// ---------------------------------------------------------------------------
+
+model AppSetting {
+  key       String   @id // 'ai_manager' | 'payment'
+  valueJson Json
+  updatedAt DateTime @updatedAt
+}
+
+model MessageTemplate {
+  key       String   @id // 'greeting' | 'niche_question' | ...
+  title     String
+  body      String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, sortOrder])
+}
+
+// ---------------------------------------------------------------------------
+// Portfolio / cases (spec: portfolio_cases_urgent_notifications §4). Admin-
+// editable case studies the AI selects from when a client asks for portfolio /
+// examples / proof. Source of truth is example.com, cached here so the bot
+// never live-fetches on a client message. NDA/private cases are mentionable
+// only without commercial details (safeToMention / status gates).
+// ---------------------------------------------------------------------------
+model PortfolioCase {
+  id            String    @id @default(cuid())
+  slug          String    @unique
+  title         String
+  subtitle      String?
+  description   String
+  status        String    @default("public") // public | demo | soon | private | nda | open_source
+  sourceUrl     String?
+  projectUrl    String?
+  imageUrl      String?
+  categories    String[]
+  tags          String[]
+  targetNiches  String[]
+  services      String[] // landing, ecommerce, crm, ai, miniapp, automation, security, support
+  techStack     String[]
+  whatDone      String[]
+  businessValue String?
+  safeToMention Boolean   @default(true)
+  sortOrder     Int       @default(0)
+  isFeatured    Boolean   @default(false)
+  isActive      Boolean   @default(true)
+  lastSyncedAt  DateTime?
+  source        String    @default("manual") // manual | demo
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([isActive, sortOrder])
+  @@index([isFeatured])
+  @@index([status])
+}
+
+// ---------------------------------------------------------------------------
+// Urgent intervention alerts (spec §10). A first-class, de-duplicated queue of
+// moments where the owner should step in fast (complaint, payment issue, human
+// request, hot lead, deadline, VIP, repeated messages, receipt mismatch, …).
+// ---------------------------------------------------------------------------
+model UrgentAlert {
+  id             String    @id @default(cuid())
+  leadId         String?
+  lead           Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  messageId      String?
+  severity       String    @default("warning") // info | warning | urgent | critical
+  reason         String
+  trigger        String // complaint | payment_issue | human_request | hot_lead | deadline | vip | low_confidence | repeated_messages | system_error | receipt_mismatch | keyword
+  status         String    @default("open") // open | acknowledged | resolved | snoozed
+  clientName     String?
+  messagePreview String?
+  payload        Json?
+  notifiedAt     DateTime?
+  acknowledgedAt DateTime?
+  resolvedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status, severity, createdAt])
+  @@index([leadId])
+}
+
+// ---------------------------------------------------------------------------
+// Development-brief DOCX workflow (spec: brief_docx_workflow §1, §5.1). The bot
+// sends an active DOCX template to the client, receives the filled file, parses
+// it and lays the answers out on the lead card. BriefTemplate is the versioned
+// admin-managed template; BriefRequest tracks one send/upload/parse cycle.
+// ---------------------------------------------------------------------------
+model BriefTemplate {
+  id        String   @id @default(cuid())
+  name      String
+  version   Int      @default(1)
+  fileUrl   String
+  filePath  String?
+  fileName  String
+  mimeType  String
+  fileSize  Int?
+  isActive  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  requests BriefRequest[]
+
+  @@index([isActive, createdAt])
+}
+
+model BriefRequest {
+  id             String         @id @default(cuid())
+  conversationId String
+  leadId         String?
+  lead           Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  templateId     String?
+  template       BriefTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  // not_sent | suggested | sent | uploaded | parsing | parsed | parse_failed | empty | reviewed
+  status         String         @default("not_sent")
+  sentAt         DateTime?
+  uploadedAt     DateTime?
+  parsedAt       DateTime?
+  reviewedAt     DateTime?
+
+  originalFileUrl  String?
+  originalFilePath String?
+  originalFileName String?
+  originalMimeType String?
+
+  parsedText           String?
+  parsedJson           Json?
+  generatedDocMarkdown String?
+  missingFieldsJson    Json?
+  riskFlagsJson        Json?
+  confidence           Float?
+  urgencyLevel         String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([conversationId])
+  @@index([leadId])
+  @@index([status, createdAt])
+}

@@ -1,0 +1,10 @@
+{
+  "name": "legal_handoff",
+  "answerSpeedMode": "human_like",
+  "messages": [{ "at": 0, "text": "нужен сайт, пришлите договор и NDA на подпись" }],
+  "assertions": {
+    "mustHandoff": true,
+    "mustRequireApproval": true,
+    "mustReachStage": "handoff"
+  }
+}

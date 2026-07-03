@@ -1,0 +1,21 @@
+node_modules/
+dist/
+.env
+.env.local
+*.log
+npm-debug.log*
+prisma/*.db
+prisma/migrations/dev.db*
+coverage/
+.DS_Store
+
+# Conversation-ingestion module: never commit raw exports or generated artifacts.
+/data/imports/raw/
+/data/imports/processed/
+/data/imports/reports/
+# Runtime file storage (receipts, uploaded/sent brief files) — never commit.
+/data/receipts/
+/data/briefs/
+*.session
+*.sqlite
+*.db

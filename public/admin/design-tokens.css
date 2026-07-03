@@ -1,0 +1,92 @@
+/* ============================================================
+   AI Manager — operator console design tokens (spec §6)
+   Light theme first. All colors/radii/shadows/spacing live here;
+   styles.css only consumes these variables.
+   ============================================================ */
+:root {
+  /* Surfaces */
+  --bg: #f6f7fb;
+  --surface: #ffffff;
+  --surface-2: #f0f2f7;
+  --surface-3: #f9fafb;
+
+  /* Text */
+  --text: #111827;
+  --text-secondary: #374151;
+  --text-soft: #4b5563;
+  --text-muted: #6b7280;
+  --text-faint: #9aa1ad;
+
+  /* Lines */
+  --border: #e5e7eb;
+  --border-soft: #f1f2f6;
+  --border-row: #f4f5f8;
+
+  /* Accent */
+  --accent: #5b45ff;
+  --accent-hover: #4b32e6;
+  --accent-soft: #ede9ff;
+  --accent-soft-2: #f5f3ff;
+  --accent-border: #ddd6fe;
+  --accent-grad: linear-gradient(135deg, #5b45ff, #7a5cff);
+
+  /* Status tones (fg / soft bg / border) */
+  --success: #16a34a;
+  --success-strong: #15803d;
+  --success-soft: #dcfce7;
+  --success-border: #bbf7d0;
+  --warning: #d97706;
+  --warning-strong: #b45309;
+  --warning-soft: #fef3c7;
+  --warning-border: #fde68a;
+  --danger: #dc2626;
+  --danger-strong: #b91c1c;
+  --danger-soft: #fee2e2;
+  --danger-border: #fecaca;
+  --info: #2563eb;
+  --info-soft: #dbeafe;
+  --muted-fg: #6b7280;
+  --muted-soft: #eef0f4;
+  --style-fg: #db2777;
+  --style-soft: #fdf2f8;
+
+  /* Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.04);
+  --shadow-pop: 0 8px 30px rgba(15, 23, 42, 0.18);
+  --shadow-drawer: -10px 0 34px rgba(15, 23, 42, 0.14);
+
+  /* Typography */
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --fs-base: 14px;
+  --fs-sm: 12.5px;
+  --fs-xs: 11.5px;
+  --fs-label: 11px;   /* uppercase data labels */
+  --fs-h1: 22px;
+  --fs-h2: 15px;
+
+  /* Spacing scale: 4 micro / 8 base / 12,16,24 layout */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* Shell metrics (spec §11) */
+  --topbar-h: 56px;
+  --sidebar-w: 240px;
+  --sidebar-w-rail: 60px;
+  --leadlist-w: 320px;
+  --cockpit-w: 352px;
+  --tabbar-h: 60px;
+
+  /* Breakpoints (informational — media queries can't read vars):
+     mobile 430px · tablet 768px · desktop 1024px · wide 1280px */
+}
